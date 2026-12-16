@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Boundless Black 2 Co-op</title>
+  <style>
+    body { margin: 0; background: #111; color: #fff; font-family: -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
+    #setup { text-align: center; padding: 20px; }
+    input[type="file"] { margin-top: 15px; padding: 10px; background: #222; border-radius: 8px; color: #fff; }
+    #status { margin-top: 12px; font-size: 14px; color: #4ade80; }
+    #game { width: 100vw; height: 100vh; display: none; }
+  </style>
+</head>
+<body>
+  <div id="setup">
+    <h2>Boundless Black 2 (2P Co-op)</h2>
+    <p>Close all other apps & tabs first, then pick your patched .nds file:</p>
+    <input type="file" id="romInput" accept=".nds" />
+    <div id="status">Connecting to 2-player server...</div>
+  </div>
+  <div id="game"></div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const wsProtocol = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const ws = new WebSocket(wsProtocol + location.host);
+
+    ws.onopen = () => { statusEl.textContent = 'Connected to Server! Waiting for ROM...'; };
+    ws.onclose = () => { statusEl.textContent = 'Disconnected (Room full or server asleep)'; };
+
+    // Pokemon Black 2 (USA) Main RAM Offsets
+    const OFFSET_MAP_ID = 0x0024F614;
+    const OFFSET_PLAYER_X = 0x00253A88;
+    const OFFSET_PLAYER_Y = 0x00253A8C;
+    const OFFSET_PLAYER_DIR = 0x00253A94;
+    const OFFSET_NPC1_X = 0x00253B48;
+    const OFFSET_NPC1_Y = 0x00253B4C;
+    const OFFSET_NPC1_DIR = 0x00253B54;
+
+    let remoteState = { mapId: 0, x: 0xFFFF, y: 0xFFFF, dir: 1 };
+
+    ws.onmessage = (event) => {
+      const parts = event.data.split(',').map(Number);
+      if (parts.length === 4) {
+        remoteState = { mapId: parts[0], x: parts[1], y: parts[2], dir: parts[3] };
+      }
+    };
+
+    document.getElementById('romInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      document.getElementById('setup').style.display = 'none';
+      document.getElementById('game').style.display = 'block';
+
+      window.EJS_player = '#game';
+      window.EJS_core = 'nds';
+      window.EJS_gameUrl = URL.createObjectURL(file);
+      window.EJS_pathtodata = 'https://emulatorjs.org';
+      window.EJS_startOnLoaded = true;
+
+      const script = document.createElement('script');
+      script.src = 'https://emulatorjs.org';
+      document.body.appendChild(script);
+
+      // Sync coordinates 20 times per second once emulator memory is active
+      setInterval(() => {
+        try {
+          const mod = window.EJS_emulator?.gameManager?.Module;
+          if (!mod || !mod.HEAPU8 || ws.readyState !== WebSocket.OPEN) return;
+
+          // Locate DS Main RAM base inside WebAssembly heap
+          const ramBase = mod._get_main_ram_ptr ? mod._get_main_ram_ptr() : 0;
+          if (!ramBase) return;
+
+          const view = new DataView(mod.HEAPU8.buffer, ramBase);
+          const mapId = view.getUint16(OFFSET_MAP_ID, true);
+          const x = view.getUint16(OFFSET_PLAYER_X, true);
+          const y = view.getUint16(OFFSET_PLAYER_Y, true);
+          const dir = view.getUint8(OFFSET_PLAYER_DIR);
+
+          ws.send(`${mapId},${x},${y},${dir}`);
+
+          if (mapId === remoteState.mapId && remoteState.mapId !== 0) {
+            view.setUint16(OFFSET_NPC1_X, remoteState.x, true);
+            view.setUint16(OFFSET_NPC1_Y, remoteState.y, true);
+            view.setUint8(OFFSET_NPC1_DIR, remoteState.dir);
+          } else {
+            view.setUint16(OFFSET_NPC1_X, 0xFFFF, true);
+            view.setUint16(OFFSET_NPC1_Y, 0xFFFF, true);
+          }
+        } catch (_) {}
+      }, 50);
+    });
+  </script>
+</body>
+</html>
