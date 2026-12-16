@@ -5,17 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Boundless Black 2 Co-op</title>
   <style>
-    body { margin: 0; background: #111; color: #fff; font-family: -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
-    #setup { text-align: center; padding: 20px; }
-    input[type="file"] { margin-top: 15px; padding: 10px; background: #222; border-radius: 8px; color: #fff; }
-    #status { margin-top: 12px; font-size: 14px; color: #4ade80; }
+    body { margin: 0; background: #111; color: #fff; font-family: -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; overflow: hidden; }
+    #setup { text-align: center; padding: 20px; z-index: 10; }
+    input[type="file"] { margin-top: 15px; padding: 12px; background: #222; border: 1px solid #444; border-radius: 10px; color: #fff; font-size: 16px; }
+    #status { margin-top: 14px; font-size: 14px; color: #4ade80; }
     #game { width: 100vw; height: 100vh; display: none; }
   </style>
 </head>
 <body>
   <div id="setup">
     <h2>Boundless Black 2 (2P Co-op)</h2>
-    <p>Close all other apps & tabs first, then pick your patched .nds file:</p>
+    <p>1. Close all other apps & Safari tabs.<br>2. Select your patched .nds ROM:</p>
     <input type="file" id="romInput" accept=".nds" />
     <div id="status">Connecting to 2-player server...</div>
   </div>
@@ -26,10 +26,9 @@
     const wsProtocol = location.protocol === 'https:' ? 'wss://' : 'ws://';
     const ws = new WebSocket(wsProtocol + location.host);
 
-    ws.onopen = () => { statusEl.textContent = 'Connected to Server! Waiting for ROM...'; };
+    ws.onopen = () => { statusEl.textContent = 'Connected to Server! Ready for ROM.'; };
     ws.onclose = () => { statusEl.textContent = 'Disconnected (Room full or server asleep)'; };
 
-    // Pokemon Black 2 (USA) Main RAM Offsets
     const OFFSET_MAP_ID = 0x0024F614;
     const OFFSET_PLAYER_X = 0x00253A88;
     const OFFSET_PLAYER_Y = 0x00253A8C;
@@ -47,51 +46,61 @@
       }
     };
 
-    document.getElementById('romInput').addEventListener('change', (e) => {
+    document.getElementById('romInput').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
 
-      document.getElementById('setup').style.display = 'none';
-      document.getElementById('game').style.display = 'block';
+      statusEl.textContent = 'Loading 475 MB ROM into memory... please wait 10-20s...';
+      document.getElementById('romInput').disabled = true;
 
-      window.EJS_player = '#game';
-      window.EJS_core = 'nds';
-      window.EJS_gameUrl = URL.createObjectURL(file);
-      window.EJS_pathtodata = 'https://emulatorjs.org';
-      window.EJS_startOnLoaded = true;
+      try {
+        const buffer = await file.arrayBuffer();
+        const blob = new Blob([buffer], { type: 'application/octet-stream' });
 
-      const script = document.createElement('script');
-      script.src = 'https://emulatorjs.org';
-      document.body.appendChild(script);
+        document.getElementById('setup').style.display = 'none';
+        document.getElementById('game').style.display = 'block';
 
-      // Sync coordinates 20 times per second once emulator memory is active
-      setInterval(() => {
-        try {
-          const mod = window.EJS_emulator?.gameManager?.Module;
-          if (!mod || !mod.HEAPU8 || ws.readyState !== WebSocket.OPEN) return;
+        window.EJS_player = '#game';
+        window.EJS_core = 'nds';
+        window.EJS_gameName = 'BoundlessBlack2';
+        window.EJS_gameUrl = blob;
+        window.EJS_pathtodata = 'https://emulatorjs.org';
+        window.EJS_startOnLoaded = true;
+        window.EJS_biosUrl = '';
 
-          // Locate DS Main RAM base inside WebAssembly heap
-          const ramBase = mod._get_main_ram_ptr ? mod._get_main_ram_ptr() : 0;
-          if (!ramBase) return;
+        const script = document.createElement('script');
+        script.src = 'https://emulatorjs.org';
+        document.body.appendChild(script);
 
-          const view = new DataView(mod.HEAPU8.buffer, ramBase);
-          const mapId = view.getUint16(OFFSET_MAP_ID, true);
-          const x = view.getUint16(OFFSET_PLAYER_X, true);
-          const y = view.getUint16(OFFSET_PLAYER_Y, true);
-          const dir = view.getUint8(OFFSET_PLAYER_DIR);
+        setInterval(() => {
+          try {
+            const mod = window.EJS_emulator?.gameManager?.Module;
+            if (!mod || !mod.HEAPU8 || ws.readyState !== WebSocket.OPEN) return;
 
-          ws.send(`${mapId},${x},${y},${dir}`);
+            const ramBase = mod._get_main_ram_ptr ? mod._get_main_ram_ptr() : 0;
+            if (!ramBase) return;
 
-          if (mapId === remoteState.mapId && remoteState.mapId !== 0) {
-            view.setUint16(OFFSET_NPC1_X, remoteState.x, true);
-            view.setUint16(OFFSET_NPC1_Y, remoteState.y, true);
-            view.setUint8(OFFSET_NPC1_DIR, remoteState.dir);
-          } else {
-            view.setUint16(OFFSET_NPC1_X, 0xFFFF, true);
-            view.setUint16(OFFSET_NPC1_Y, 0xFFFF, true);
-          }
-        } catch (_) {}
-      }, 50);
+            const view = new DataView(mod.HEAPU8.buffer, ramBase);
+            const mapId = view.getUint16(OFFSET_MAP_ID, true);
+            const x = view.getUint16(OFFSET_PLAYER_X, true);
+            const y = view.getUint16(OFFSET_PLAYER_Y, true);
+            const dir = view.getUint8(OFFSET_PLAYER_DIR);
+
+            ws.send(`${mapId},${x},${y},${dir}`);
+
+            if (mapId === remoteState.mapId && remoteState.mapId !== 0) {
+              view.setUint16(OFFSET_NPC1_X, remoteState.x, true);
+              view.setUint16(OFFSET_NPC1_Y, remoteState.y, true);
+              view.setUint8(OFFSET_NPC1_DIR, remoteState.dir);
+            } else {
+              view.setUint16(OFFSET_NPC1_X, 0xFFFF, true);
+              view.setUint16(OFFSET_NPC1_Y, 0xFFFF, true);
+            }
+          } catch (_) {}
+        }, 50);
+      } catch (err) {
+        statusEl.textContent = 'Memory error: Close other apps/tabs and reload.';
+      }
     });
   </script>
 </body>
